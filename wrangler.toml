@@ -2,6 +2,9 @@ name = "cfaibot"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
+[observability]
+enabled = true
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -30,7 +33,7 @@ new_sqlite_classes = ["ChatSession"]
 crons = ["0 */4 * * *"]
 
 [vars]
-AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 # Share Docs/Sheets as "Anyone with the link -> Viewer" and paste comma-separated IDs.
 # For extra Sheet tabs, use "sheetId:gid" (e.g., "abc123:0,abc123:456789").
 GOOGLE_DOC_IDS = "1LtAdHC_GOzZTdNYJ94QxHzin4m8b7_JwRXZECUO_0Bs"

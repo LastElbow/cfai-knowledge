@@ -31,7 +31,7 @@ export async function generateReply(
   history: ChatMessage[],
   knowledgeText: string
 ): Promise<string> {
-  const model = env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const model = env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast";
   const systemPrompt = buildSystemPrompt(
     env.COMPANY_NAME || "our real estate team",
     knowledgeText
