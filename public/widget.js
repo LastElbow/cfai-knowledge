@@ -57,11 +57,6 @@
     '    <button type="button" class="cfai-close" id="cfai-close" aria-label="Close chat">&times;</button>',
     "  </div>",
     '  <div class="cfai-messages" id="cfai-messages"></div>',
-    '  <div class="cfai-chips" id="cfai-chips">',
-    '    <button type="button" class="cfai-chip">Available house models?</button>',
-    '    <button type="button" class="cfai-chip">Pag-IBIG financing terms?</button>',
-    '    <button type="button" class="cfai-chip">How to book a site tripping?</button>',
-    "  </div>",
     '  <div class="cfai-turnstile-wrap" id="cfai-turnstile-wrap" style="display:none"><div id="cfai-turnstile"></div></div>',
     '  <form class="cfai-form" id="cfai-form">',
     '    <input class="cfai-input" id="cfai-input" type="text" maxlength="1000" placeholder="Type your question..." autocomplete="off" required />',
@@ -78,7 +73,6 @@
   var closeEl = document.getElementById("cfai-close");
   var titleEl = document.getElementById("cfai-title");
   var messagesEl = document.getElementById("cfai-messages");
-  var chipsEl = document.getElementById("cfai-chips");
   var formEl = document.getElementById("cfai-form");
   var inputEl = document.getElementById("cfai-input");
   var sendEl = document.getElementById("cfai-send");
@@ -94,10 +88,63 @@
     return msg;
   }
 
+  function clearOptionButtons() {
+    var existing = messagesEl.querySelectorAll(".cfai-quick-menu, .cfai-quick-replies");
+    for (var i = 0; i < existing.length; i++) {
+      existing[i].remove();
+    }
+  }
+
+  function renderWelcomeMenu() {
+    var options = [
+      "Available house models?",
+      "Total Contract Price & financing terms?",
+      "Subdivision location & amenities?",
+      "How to book a site tripping?",
+    ];
+
+    var menu = document.createElement("div");
+    menu.className = "cfai-quick-menu";
+    options.forEach(function (label) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cfai-menu-btn";
+      btn.textContent = label;
+      btn.addEventListener("click", function () {
+        sendMessage(label);
+      });
+      menu.appendChild(btn);
+    });
+
+    messagesEl.appendChild(menu);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function renderQuickReplies(options) {
+    if (!Array.isArray(options) || options.length === 0) return;
+
+    var wrap = document.createElement("div");
+    wrap.className = "cfai-quick-replies";
+    options.forEach(function (label) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cfai-reply-pill";
+      btn.textContent = label;
+      btn.addEventListener("click", function () {
+        sendMessage(label);
+      });
+      wrap.appendChild(btn);
+    });
+
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
   appendMessage(
     "Magandang araw! Ask me about our house models, lot & floor areas, sample computations, or how to schedule a site tripping.",
     "bot"
   );
+  renderWelcomeMenu();
 
   function loadTurnstileScript() {
     if (window.turnstile) return Promise.resolve();
@@ -196,19 +243,10 @@
 
   closeEl.addEventListener("click", closeWidget);
 
-  chipsEl.addEventListener("click", function (event) {
-    var target = event.target;
-    if (target && target.classList.contains("cfai-chip")) {
-      inputEl.value = target.textContent || "";
-      inputEl.focus();
-    }
-  });
-
-  formEl.addEventListener("submit", function (event) {
-    event.preventDefault();
+  function sendMessage(rawText) {
     if (state.isSending) return;
 
-    var text = inputEl.value.trim();
+    var text = (rawText || "").trim();
     if (!text) return;
 
     if (state.turnstileEnabled && !state.turnstileToken) {
@@ -219,6 +257,7 @@
       return;
     }
 
+    clearOptionButtons();
     state.isSending = true;
     sendEl.disabled = true;
     inputEl.value = "";
@@ -248,6 +287,7 @@
           );
         } else {
           appendMessage(result.data.reply, "bot");
+          renderQuickReplies(result.data.quickReplies);
         }
       })
       .catch(function () {
@@ -262,6 +302,11 @@
           window.turnstile.reset(state.turnstileWidgetId);
         }
       });
+  }
+
+  formEl.addEventListener("submit", function (event) {
+    event.preventDefault();
+    sendMessage(inputEl.value);
   });
 
   initConfig();

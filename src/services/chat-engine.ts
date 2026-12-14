@@ -74,7 +74,11 @@ export async function processChatMessage(
   };
 
   const knowledgeText = formatKnowledgeForPrompt(kb);
-  const reply = await generateReply(env, history, knowledgeText);
+  const { reply, quickReplies } = await generateReply(
+    env,
+    history,
+    knowledgeText
+  );
 
   const replyTimestamp = Date.now();
   await stub.fetch("https://do/append", {
@@ -90,6 +94,7 @@ export async function processChatMessage(
   return {
     sessionId: input.sessionId,
     reply,
+    quickReplies,
     timestamp: replyTimestamp,
   };
 }

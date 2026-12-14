@@ -225,27 +225,62 @@
   max-width: 95%;
 }
 
-.cfai-chips {
+/* Messenger Business-style stacked welcome menu */
+.cfai-quick-menu {
+  align-self: flex-start;
+  width: 84%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cfai-menu-btn {
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+  color: #0f4c5c;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cfai-menu-btn:hover {
+  background: #0f4c5c;
+  border-color: #0f4c5c;
+  color: #ffffff;
+}
+
+/* Messenger-style follow-up quick replies */
+.cfai-quick-replies {
+  align-self: flex-start;
+  max-width: 92%;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 12px 4px;
-  background: #f8fafc;
-  border-top: 1px solid #f1f5f9;
+  margin-top: -2px;
 }
 
-.cfai-chip {
-  background: #e0f2fe;
-  color: #0369a1;
-  border: 1px solid #bae6fd;
+.cfai-reply-pill {
+  background: #ffffff;
+  color: #0f4c5c;
+  border: 1px solid #0f4c5c;
   border-radius: 999px;
-  padding: 5px 10px;
-  font-size: 0.78rem;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-family: inherit;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.cfai-chip:hover {
-  background: #bae6fd;
+.cfai-reply-pill:hover {
+  background: #0f4c5c;
+  color: #ffffff;
 }
 
 .cfai-turnstile-wrap {

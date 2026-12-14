@@ -17,6 +17,7 @@ export interface ChatInput {
 export interface ChatResponse {
   sessionId: string;
   reply: string;
+  quickReplies?: string[];
   timestamp: number;
 }
 

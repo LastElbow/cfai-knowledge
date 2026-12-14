@@ -1,5 +1,16 @@
 import type { ChatMessage, Env } from "../types";
 
+export interface LlmReply {
+  reply: string;
+  quickReplies: string[];
+}
+
+const DEFAULT_QUICK_REPLIES = [
+  "Available house models?",
+  "Payment & financing terms?",
+  "How to book a site tripping?",
+];
+
 interface WorkersAiResponse {
   response?: string;
   choices?: Array<{
@@ -21,20 +32,56 @@ function buildSystemPrompt(companyName: string, knowledgeText: string): string {
     "4. State ONLY prices, TCP, reservation fees, floor/lot areas, payment terms, promos, amenities, and contact details explicitly present in the reference info below. NEVER invent or estimate numbers or unit availability.",
     "5. If asked about live unit availability or details not listed below, politely explain that unit availability changes frequently, briefly share any relevant house models or overview that are listed (if helpful), and offer to connect them with one of our licensed sales agents for the latest inventory, a tailored sample computation, or a site tripping schedule (sharing official contact details if listed below).",
     "6. Match the customer's language naturally (clear, courteous English or Taglish/Filipino) and keep replies concise and easy to read.",
+    "7. At the very end of your reply on its own line, always include 2 to 3 short (<40 chars), helpful follow-up questions the customer might tap next, formatted strictly as: [QUICK_REPLIES: Option 1 | Option 2 | Option 3]. Never mention internal sources in quick replies.",
     "",
     "COMPANY & PROPERTY REFERENCE:",
     knowledgeText,
   ].join("\n");
 }
 
+function parseReplyAndQuickReplies(rawText: string): LlmReply {
+  const match = rawText.match(/\[QUICK_REPLIES:\s*([^\]]+)\]\s*$/i);
+  const cleanedReply = rawText
+    .replace(/\[QUICK_REPLIES:[\s\S]*$/i, "")
+    .trim();
+
+  let quickReplies: string[] = [];
+  if (match?.[1]) {
+    const seen = new Set<string>();
+    for (const part of match[1].split("|")) {
+      const option = part
+        .replace(/^[\s\-•*\d.)"']+/, "")
+        .replace(/["'\s]+$/, "")
+        .trim();
+
+      if (option && option.length <= 55 && !seen.has(option.toLowerCase())) {
+        seen.add(option.toLowerCase());
+        quickReplies.push(option);
+      }
+      if (quickReplies.length >= 3) break;
+    }
+  }
+
+  if (quickReplies.length === 0) {
+    quickReplies = [...DEFAULT_QUICK_REPLIES];
+  }
+
+  return {
+    reply:
+      cleanedReply ||
+      "Sorry, I couldn't generate a response right now. Please try again in a moment.",
+    quickReplies,
+  };
+}
+
 /**
- * Generates a grounded reply via Cloudflare Workers AI (`env.AI` binding).
+ * Generates a grounded reply and contextual quick replies via Cloudflare Workers AI (`env.AI` binding).
  */
 export async function generateReply(
   env: Env,
   history: ChatMessage[],
   knowledgeText: string
-): Promise<string> {
+): Promise<LlmReply> {
   const model = env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast";
   const systemPrompt = buildSystemPrompt(
     env.COMPANY_NAME || "our real estate team",
@@ -64,8 +111,12 @@ export async function generateReply(
     "";
 
   if (!text) {
-    return "Sorry, I couldn't generate a response right now. Please try again in a moment.";
+    return {
+      reply:
+        "Sorry, I couldn't generate a response right now. Please try again in a moment.",
+      quickReplies: [...DEFAULT_QUICK_REPLIES],
+    };
   }
 
-  return text;
+  return parseReplyAndQuickReplies(text);
 }
