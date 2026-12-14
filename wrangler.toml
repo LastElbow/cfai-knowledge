@@ -1,0 +1,40 @@
+name = "cfaibot"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[ai]
+binding = "AI"
+
+# Create this KV namespace in Cloudflare Dashboard or via:
+#   npx wrangler kv namespace create KNOWLEDGE_KV
+# Then replace the placeholder ID below with the real ID.
+[[kv_namespaces]]
+binding = "KNOWLEDGE_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[[durable_objects.bindings]]
+name = "CHAT_SESSION"
+class_name = "ChatSession"
+
+# SQLite-backed Durable Object migration (required for Cloudflare Free Plan)
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatSession"]
+
+[triggers]
+crons = ["0 */4 * * *"]
+
+[vars]
+AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+GOOGLE_DOC_IDS = ""
+GOOGLE_SHEET_IDS = ""
+# Cloudflare's official always-pass test sitekey for local dev.
+# Replace with your real Turnstile Site Key before production deploy.
+TURNSTILE_SITE_KEY = "1x00000000000000000000AA"
+COMPANY_NAME = "Sunrise Homes Realty"
+ALLOWED_ORIGINS = "*"

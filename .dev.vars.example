@@ -1,0 +1,11 @@
+# Copy this file to ".dev.vars" for local development with `npm run dev`.
+# Never commit ".dev.vars" to git.
+
+# Cloudflare's official always-pass test secret key for local dev:
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+
+# Read-only Google Cloud API Key (Docs API + Sheets API enabled):
+GOOGLE_API_KEY=your-google-cloud-api-key
+
+# Secret token used to protect POST /api/sync manual triggers:
+SYNC_SECRET=change-me-to-a-random-string

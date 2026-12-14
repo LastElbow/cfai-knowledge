@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sunrise Homes Realty — Chatbot Test Page</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="demo-page">
+    <header class="demo-header">
+      <div class="demo-container">
+        <h1 class="demo-brand">Sunrise Homes Realty (Demo Site)</h1>
+      </div>
+    </header>
+
+    <section class="demo-hero">
+      <div class="demo-container">
+        <h2>Find Your Family's Dream Home</h2>
+        <p>
+          Test landing page for your Cloudflare Workers AI Real Estate Chatbot.
+          Your actual house models, Total Contract Prices, and FAQs are synced
+          from Google Docs &amp; Google Sheets into Workers KV.
+        </p>
+        <button
+          type="button"
+          class="demo-cta"
+          onclick="window.CFAIWidget && window.CFAIWidget.open()"
+        >
+          Inquire via AI Chat
+        </button>
+      </div>
+    </section>
+
+    <main class="demo-section">
+      <div class="demo-container">
+        <h2>Sample House Models Layout</h2>
+        <div class="demo-grid">
+          <div class="demo-card">
+            <h3>Model A — Townhouse</h3>
+            <p>Ideal for starter families. Sync live floor area, lot area, and Pag-IBIG terms via Google Sheets.</p>
+          </div>
+          <div class="demo-card">
+            <h3>Model B — Single Attached</h3>
+            <p>Spacious 2-storey layout with carport. Details and availability pull straight from your synced knowledge base.</p>
+          </div>
+          <div class="demo-card">
+            <h3>Model C — Single Detached</h3>
+            <p>Premium corner-ready family home. Visitors can ask about TCP, equity, and site tripping schedules.</p>
+          </div>
+        </div>
+
+        <div class="demo-note">
+          <strong>Embedding on your future company website:</strong> Once deployed,
+          simply add
+          <code>&lt;script src="https://YOUR-WORKER.workers.dev/widget.js" data-api-base="https://YOUR-WORKER.workers.dev"&gt;&lt;/script&gt;</code>
+          before <code>&lt;/body&gt;</code>.
+        </div>
+      </div>
+    </main>
+
+    <script src="/widget.js"></script>
+  </body>
+</html>
