@@ -31,8 +31,12 @@ crons = ["0 */4 * * *"]
 
 [vars]
 AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
-GOOGLE_DOC_IDS = ""
+# Share Docs/Sheets as "Anyone with the link -> Viewer" and paste comma-separated IDs.
+# For extra Sheet tabs, use "sheetId:gid" (e.g., "abc123:0,abc123:456789").
+GOOGLE_DOC_IDS = "1LtAdHC_GOzZTdNYJ94QxHzin4m8b7_JwRXZECUO_0Bs"
 GOOGLE_SHEET_IDS = ""
+# Set to "true" and configure a real Turnstile widget before public launch.
+TURNSTILE_ENABLED = "false"
 # Cloudflare's official always-pass test sitekey for local dev.
 # Replace with your real Turnstile Site Key before production deploy.
 TURNSTILE_SITE_KEY = "1x00000000000000000000AA"

@@ -28,10 +28,16 @@ export function corsHeaders(request: Request, env: Env): Record<string, string> 
   };
 }
 
+function isTurnstileEnabled(env: Env): boolean {
+  return (env.TURNSTILE_ENABLED ?? "").trim().toLowerCase() === "true";
+}
+
 export function handleConfig(request: Request, env: Env): Response {
+  const turnstileEnabled = isTurnstileEnabled(env);
   const payload: PublicConfig = {
     companyName: env.COMPANY_NAME || "Sunrise Homes Realty",
-    turnstileSiteKey: env.TURNSTILE_SITE_KEY || "",
+    turnstileEnabled,
+    turnstileSiteKey: turnstileEnabled ? env.TURNSTILE_SITE_KEY || "" : "",
   };
 
   return Response.json(payload, {
@@ -83,35 +89,37 @@ export async function handleChat(request: Request, env: Env): Promise<Response> 
     );
   }
 
-  if (!turnstileToken) {
-    return Response.json(
-      { error: "Please complete the human verification check." },
-      { status: 400, headers }
-    );
-  }
+  if (isTurnstileEnabled(env)) {
+    if (!turnstileToken) {
+      return Response.json(
+        { error: "Please complete the human verification check." },
+        { status: 400, headers }
+      );
+    }
 
-  const secretKey = env.TURNSTILE_SECRET_KEY?.trim();
-  if (!secretKey) {
-    return Response.json(
-      { error: "Turnstile verification is not configured on the server." },
-      { status: 500, headers }
-    );
-  }
+    const secretKey = env.TURNSTILE_SECRET_KEY?.trim();
+    if (!secretKey) {
+      return Response.json(
+        { error: "Turnstile verification is not configured on the server." },
+        { status: 500, headers }
+      );
+    }
 
-  const verification = await verifyTurnstileToken(
-    turnstileToken,
-    secretKey,
-    request.headers.get("CF-Connecting-IP")
-  );
-
-  if (!verification.success) {
-    return Response.json(
-      {
-        error: "Verification failed. Please refresh the check and try again.",
-        codes: verification.errorCodes,
-      },
-      { status: 403, headers }
+    const verification = await verifyTurnstileToken(
+      turnstileToken,
+      secretKey,
+      request.headers.get("CF-Connecting-IP")
     );
+
+    if (!verification.success) {
+      return Response.json(
+        {
+          error: "Verification failed. Please refresh the check and try again.",
+          codes: verification.errorCodes,
+        },
+        { status: 403, headers }
+      );
+    }
   }
 
   try {

@@ -44,6 +44,7 @@ export interface KnowledgeBase {
 
 export interface PublicConfig {
   companyName: string;
+  turnstileEnabled: boolean;
   turnstileSiteKey: string;
 }
 
@@ -57,6 +58,7 @@ export interface Env {
   AI_MODEL: string;
   GOOGLE_DOC_IDS: string;
   GOOGLE_SHEET_IDS: string;
+  TURNSTILE_ENABLED?: string;
   TURNSTILE_SITE_KEY: string;
   COMPANY_NAME: string;
   ALLOWED_ORIGINS: string;

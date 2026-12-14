@@ -1,5 +1,10 @@
 import type { ChatInput, ChatMessage, ChatResponse, Env } from "../types";
-import { formatKnowledgeForPrompt, getKnowledgeBase } from "./knowledge";
+import { syncGoogleWorkspace } from "./google-workspace";
+import {
+  formatKnowledgeForPrompt,
+  getKnowledgeBase,
+  saveKnowledgeBase,
+} from "./knowledge";
 import { generateReply } from "./llm";
 
 export class RateLimitError extends Error {
@@ -44,10 +49,25 @@ export async function processChatMessage(
     }),
   });
 
-  const [historyRes, kb] = await Promise.all([
+  const [historyRes, initialKb] = await Promise.all([
     stub.fetch("https://do/history"),
     getKnowledgeBase(env.KNOWLEDGE_KV),
   ]);
+
+  let kb = initialKb;
+  const isKbEmpty = !kb || (kb.docs.length === 0 && kb.sheets.length === 0);
+  const hasGoogleConfig = Boolean(
+    env.GOOGLE_DOC_IDS?.trim() || env.GOOGLE_SHEET_IDS?.trim()
+  );
+
+  if (isKbEmpty && hasGoogleConfig) {
+    try {
+      kb = await syncGoogleWorkspace(env);
+      await saveKnowledgeBase(env.KNOWLEDGE_KV, kb);
+    } catch (err) {
+      console.error("Auto knowledge sync failed:", err);
+    }
+  }
 
   const { messages: history } = (await historyRes.json()) as {
     messages: ChatMessage[];

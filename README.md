@@ -31,57 +31,44 @@ npx wrangler kv namespace create KNOWLEDGE_KV
 ```
 Copy the printed `id` and replace `REPLACE_WITH_YOUR_KV_NAMESPACE_ID` in `wrangler.toml`.
 
-### 4. Prepare Google Docs & Google Sheets (Read-Only)
-1. In **Google Cloud Console**, create a project (free), go to **APIs & Services -> Library**, and enable:
-   - **Google Docs API**
-   - **Google Sheets API**
-2. Go to **APIs & Services -> Credentials -> Create Credentials -> API Key**.
-   - *(Recommended)* Restrict the key to only **Google Docs API** and **Google Sheets API**.
-3. Set your Google Doc(s) and Sheet(s) sharing to **"Anyone with the link -> Viewer"**.
-4. Copy the document/spreadsheet IDs from their URLs (`https://docs.google.com/.../d/<ID>/edit`) and set them in `wrangler.toml`:
+### 4. Prepare Google Docs & Google Sheets (Read-Only, No API Key Needed)
+1. Open your Google Doc(s) and/or Google Sheet(s) -> click **Share**.
+2. Under **General access**, change **Restricted** to **Anyone with the link -> Viewer**.
+3. Copy the document/spreadsheet IDs from their URLs (`https://docs.google.com/.../d/<ID>/edit`) and set them in `wrangler.toml`:
    ```toml
    GOOGLE_DOC_IDS = "your-doc-id-1"
    GOOGLE_SHEET_IDS = "your-sheet-id-1"
    ```
+   *(For multi-tab Google Sheets, append `:gid` from the tab's URL, e.g. `"your-sheet-id:0,your-sheet-id:123456"`.)*
 
-### 5. Set Up Cloudflare Turnstile
+### 5. Cloudflare Turnstile (Optional — Disabled by Default for Testing)
+Turnstile is disabled (`TURNSTILE_ENABLED = "false"`) in `wrangler.toml` so you can test right away without any Turnstile or Google Cloud keys.
+Before going public in production:
 1. In the **Cloudflare Dashboard**, go to **Turnstile -> Add Widget**.
 2. Add `localhost` (for local testing) and your `*.workers.dev` / custom domain.
-3. Put the **Site Key** into `wrangler.toml` (`TURNSTILE_SITE_KEY`).
-4. Keep the **Secret Key** private for `.dev.vars` and `wrangler secret put`.
-   *(For initial local testing, `wrangler.toml` and `.dev.vars.example` already come pre-filled with Cloudflare's official always-pass test keys.)*
+3. Put the **Site Key** into `wrangler.toml` (`TURNSTILE_SITE_KEY`) and set `TURNSTILE_ENABLED = "true"`.
+4. Add `TURNSTILE_SECRET_KEY` to `.dev.vars` (locally) and `wrangler secret put TURNSTILE_SECRET_KEY` (production).
 
-### 6. Configure Local Secrets (`.dev.vars`)
-Copy `.dev.vars.example` to `.dev.vars` and fill in your values:
+### 6. Configure Local Secrets (Optional)
+No `.dev.vars` secrets are required right now. Only copy `.dev.vars.example` to `.dev.vars` later if you turn on Turnstile or want to use `POST /api/sync` with `SYNC_SECRET`.
 
-```powershell
-Copy-Item .dev.vars.example .dev.vars
-```
-
-### 7. Run Locally & Sync Knowledge
+### 7. Run Locally
 Start the local dev server:
 ```powershell
 npm run dev
 ```
 
-Trigger a manual knowledge sync in another terminal (replace `<SYNC_SECRET>` with your value in `.dev.vars`):
+Open `http://localhost:8787` in your browser and send a message! When KV is empty, the Worker automatically fetches your link-shared Google Docs/Sheets on the first chat message (and Cron refreshes it every 4 hours).
+
+*(Optional)* If you later want to force an immediate re-sync without waiting for Cron, set `SYNC_SECRET` in `.dev.vars` and call:
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://localhost:8787/api/sync" -Headers @{ Authorization = "Bearer <SYNC_SECRET>" }
 ```
 
-Then open `http://localhost:8787` in your browser and test the chat widget!
-
 ### 8. Deploy to Cloudflare
-Upload your production secrets (you will be prompted to paste each value):
-```powershell
-npx wrangler secret put TURNSTILE_SECRET_KEY
-npx wrangler secret put GOOGLE_API_KEY
-npx wrangler secret put SYNC_SECRET
-```
-
-Deploy the Worker:
+Deploy the Worker (from CLI, or connect the repo in the Cloudflare Dashboard):
 ```powershell
 npm run deploy
 ```
 
-After deploying, trigger the initial sync on your live URL (`https://cfaibot.<your-subdomain>.workers.dev/api/sync`) so Workers KV is populated right away instead of waiting for the first Cron run.
+Then send one test message on your live `*.workers.dev` URL to populate Workers KV immediately.

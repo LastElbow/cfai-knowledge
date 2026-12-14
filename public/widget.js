@@ -36,6 +36,7 @@
   var state = {
     sessionId: getSessionId(),
     companyName: "Real Estate Assistant",
+    turnstileEnabled: false,
     turnstileSiteKey: "",
     turnstileWidgetId: null,
     turnstileToken: "",
@@ -61,7 +62,7 @@
     '    <button type="button" class="cfai-chip">Pag-IBIG financing terms?</button>',
     '    <button type="button" class="cfai-chip">How to book a site tripping?</button>',
     "  </div>",
-    '  <div class="cfai-turnstile-wrap"><div id="cfai-turnstile"></div></div>',
+    '  <div class="cfai-turnstile-wrap" id="cfai-turnstile-wrap" style="display:none"><div id="cfai-turnstile"></div></div>',
     '  <form class="cfai-form" id="cfai-form">',
     '    <input class="cfai-input" id="cfai-input" type="text" maxlength="1000" placeholder="Type your question..." autocomplete="off" required />',
     '    <button class="cfai-send" id="cfai-send" type="submit">Send</button>',
@@ -81,6 +82,7 @@
   var formEl = document.getElementById("cfai-form");
   var inputEl = document.getElementById("cfai-input");
   var sendEl = document.getElementById("cfai-send");
+  var turnstileWrap = document.getElementById("cfai-turnstile-wrap");
   var turnstileContainer = document.getElementById("cfai-turnstile");
 
   function appendMessage(text, type) {
@@ -120,7 +122,7 @@
   }
 
   function renderTurnstileIfReady() {
-    if (!state.turnstileSiteKey || state.turnstileWidgetId !== null) return;
+    if (!state.turnstileEnabled || !state.turnstileSiteKey || state.turnstileWidgetId !== null) return;
     if (!window.turnstile || !turnstileContainer) return;
 
     state.turnstileWidgetId = window.turnstile.render(turnstileContainer, {
@@ -148,8 +150,12 @@
           state.companyName = cfg.companyName;
           titleEl.textContent = cfg.companyName;
         }
-        if (cfg.turnstileSiteKey) {
+        state.turnstileEnabled = Boolean(cfg.turnstileEnabled);
+        if (state.turnstileEnabled && cfg.turnstileSiteKey) {
           state.turnstileSiteKey = cfg.turnstileSiteKey;
+          if (turnstileWrap) {
+            turnstileWrap.style.display = "flex";
+          }
           return loadTurnstileScript().then(function () {
             if (state.isOpen) {
               renderTurnstileIfReady();
@@ -205,7 +211,7 @@
     var text = inputEl.value.trim();
     if (!text) return;
 
-    if (!state.turnstileToken) {
+    if (state.turnstileEnabled && !state.turnstileToken) {
       appendMessage(
         "Please wait for the human verification check to complete before sending.",
         "error"
@@ -252,7 +258,7 @@
         state.isSending = false;
         sendEl.disabled = false;
         state.turnstileToken = "";
-        if (window.turnstile && state.turnstileWidgetId !== null) {
+        if (state.turnstileEnabled && window.turnstile && state.turnstileWidgetId !== null) {
           window.turnstile.reset(state.turnstileWidgetId);
         }
       });
