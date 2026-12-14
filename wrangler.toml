@@ -15,7 +15,7 @@ binding = "AI"
 # Then replace the placeholder ID below with the real ID.
 [[kv_namespaces]]
 binding = "KNOWLEDGE_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "165f8412c8334b61a0d3f2fcd6a3b88c"
 
 [[durable_objects.bindings]]
 name = "CHAT_SESSION"
