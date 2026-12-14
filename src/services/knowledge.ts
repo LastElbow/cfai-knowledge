@@ -21,14 +21,14 @@ export async function getKnowledgeBase(
  */
 export function formatKnowledgeForPrompt(kb: KnowledgeBase | null): string {
   if (!kb || (kb.docs.length === 0 && kb.sheets.length === 0)) {
-    return "No property catalog or company knowledge has been synced yet.";
+    return "No property details are currently available.";
   }
 
-  const sections: string[] = [`Last synced: ${kb.syncedAt}`];
+  const sections: string[] = [];
 
   for (const doc of kb.docs) {
     if (!doc.content.trim()) continue;
-    sections.push(`## Document: ${doc.title}\n${doc.content}`);
+    sections.push(`### ${doc.title}\n${doc.content}`);
   }
 
   for (const sheet of kb.sheets) {
@@ -43,7 +43,7 @@ export function formatKnowledgeForPrompt(kb: KnowledgeBase | null): string {
         })
         .join("\n");
 
-      sections.push(`## Table: ${sheet.title} - ${tab.name}\n${formattedRows}`);
+      sections.push(`### ${sheet.title} (${tab.name})\n${formattedRows}`);
     }
   }
 
