@@ -1,5 +1,9 @@
 import { ChatSession } from "./durable-objects/ChatSession";
 import { corsHeaders, handleChat, handleConfig } from "./routes/chat";
+import {
+  handleMessengerVerify,
+  handleMessengerWebhook,
+} from "./routes/messenger";
 import { handleSync } from "./routes/sync";
 import { syncGoogleWorkspace } from "./services/google-workspace";
 import { saveKnowledgeBase } from "./services/knowledge";
@@ -8,7 +12,11 @@ import type { Env } from "./types";
 export { ChatSession };
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS" && url.pathname.startsWith("/api/")) {
@@ -35,6 +43,14 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/sync") {
       return handleSync(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/webhook/messenger") {
+      return handleMessengerVerify(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/webhook/messenger") {
+      return handleMessengerWebhook(request, env, ctx);
     }
 
     if (url.pathname.startsWith("/api/")) {

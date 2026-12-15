@@ -68,4 +68,7 @@ export interface Env {
   TURNSTILE_SECRET_KEY?: string;
   GOOGLE_API_KEY?: string;
   SYNC_SECRET?: string;
+  META_VERIFY_TOKEN?: string;
+  META_PAGE_ACCESS_TOKEN?: string;
+  META_APP_SECRET?: string;
 }

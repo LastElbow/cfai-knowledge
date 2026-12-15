@@ -4,6 +4,9 @@
 # No secrets are required right now: Turnstile is disabled for testing and
 # Google Docs/Sheets are fetched via link-shared read-only export URLs.
 
-# Optional (enable later when turning on Turnstile or manual /api/sync):
+# Optional (enable later when turning on Turnstile, manual /api/sync, or Messenger):
 # TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 # SYNC_SECRET=change-me-to-a-random-string
+# META_VERIFY_TOKEN=pick-any-random-string
+# META_PAGE_ACCESS_TOKEN=paste-your-page-access-token
+# META_APP_SECRET=paste-your-meta-app-secret
