@@ -7,6 +7,9 @@ Phase 1 serverless AI chatbot built on Cloudflare's free tier for a Filipino sub
 - **Durable Objects (SQLite)**: Per-visitor session history, rate limiting, and 24-hour alarm cleanup (`new_sqlite_classes` for Free Plan compatibility)
 - **Workers KV + Cron Triggers**: Scheduled sync from read-only Google Docs & Google Sheets
 - **Cloudflare Turnstile**: Bot protection on chat requests
+- **Facebook Messenger Integration**: Webhook + Send API sharing the same `ChatSession` Durable Object, KV knowledge base, and Workers AI pipeline
+
+> **Full Architecture, Quotas, Messenger Setup & Troubleshooting Guide:** See [docs/ARCHITECTURE_AND_MESSENGER_GUIDE.md](docs/ARCHITECTURE_AND_MESSENGER_GUIDE.md).
 
 ---
 
