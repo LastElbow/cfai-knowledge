@@ -1,9 +1,15 @@
-import { processChatMessage, RateLimitError } from "../services/chat-engine";
-import type { Env } from "../types";
+import {
+  getPauseDurationMs,
+  isResumeBotCommand,
+  processChatMessage,
+  RateLimitError,
+} from "../services/chat-engine";
+import type { Env, SessionMode } from "../types";
 
 const GRAPH_API_VERSION = "v21.0";
 const MESSENGER_TEXT_LIMIT = 2000;
 const MESSENGER_QUICK_REPLY_TITLE_LIMIT = 20;
+const BOT_MESSAGE_METADATA = "CFAI_BOT";
 
 interface MessengerWebhookPayload {
   object?: string;
@@ -22,6 +28,8 @@ interface MessengerEvent {
     mid?: string;
     text?: string;
     is_echo?: boolean;
+    app_id?: number;
+    metadata?: string;
     quick_reply?: { payload?: string };
     attachments?: unknown[];
   };
@@ -123,7 +131,10 @@ async function sendMessengerReply(
       ? `${text.slice(0, MESSENGER_TEXT_LIMIT - 1)}…`
       : text;
 
-  const messagePayload: Record<string, unknown> = { text: safeText };
+  const messagePayload: Record<string, unknown> = {
+    text: safeText,
+    metadata: BOT_MESSAGE_METADATA,
+  };
 
   if (quickReplies && quickReplies.length > 0) {
     messagePayload.quick_replies = quickReplies.slice(0, 3).map((option) => ({
@@ -140,36 +151,120 @@ async function sendMessengerReply(
   });
 }
 
+function extractUserText(event: MessengerEvent): string {
+  if (event.message) {
+    // Prefer full quick_reply payload (since Messenger quick reply titles are capped at 20 chars)
+    return (
+      event.message.quick_reply?.payload ||
+      event.message.text ||
+      ""
+    ).trim();
+  }
+  if (event.postback) {
+    return (event.postback.title || event.postback.payload || "").trim();
+  }
+  return "";
+}
+
+async function handleEchoEvent(
+  event: MessengerEvent,
+  env: Env
+): Promise<void> {
+  const msg = event.message;
+  if (!msg) return;
+
+  // Ignore echoes sent by this bot itself
+  if (msg.metadata === BOT_MESSAGE_METADATA || Boolean(msg.app_id)) {
+    return;
+  }
+
+  // On message_echoes, sender.id is the Page ID and recipient.id is the customer PSID
+  const customerPsid = event.recipient?.id?.trim();
+  if (!customerPsid) return;
+
+  const doId = env.CHAT_SESSION.idFromName(`messenger:${customerPsid}`);
+  const stub = env.CHAT_SESSION.get(doId);
+  const agentText = (msg.text || "").trim();
+  const normalizedCommand = agentText.toLowerCase();
+
+  if (normalizedCommand === "#bot" || normalizedCommand === "#resolved") {
+    await stub.fetch("https://do/resume", { method: "POST" });
+    return;
+  }
+
+  await stub.fetch("https://do/pause", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ durationMs: getPauseDurationMs(env) }),
+  });
+
+  if (agentText) {
+    await stub.fetch("https://do/append", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        role: "assistant",
+        content: agentText.slice(0, 1000),
+        timestamp: event.timestamp ?? Date.now(),
+      }),
+    });
+  }
+}
+
 async function handleMessagingEvent(
   event: MessengerEvent,
   env: Env,
   pageAccessToken: string
 ): Promise<void> {
+  if (event.message?.is_echo) {
+    await handleEchoEvent(event, env);
+    return;
+  }
+
   const senderPsid = event.sender?.id?.trim();
   if (!senderPsid) return;
 
-  // Ignore echoes of messages sent by the Page/bot itself
-  if (event.message?.is_echo) return;
+  const doId = env.CHAT_SESSION.idFromName(`messenger:${senderPsid}`);
+  const stub = env.CHAT_SESSION.get(doId);
+  const modeRes = await stub.fetch("https://do/mode");
+  const modeData = (await modeRes.json()) as {
+    mode: SessionMode;
+    pausedUntil: number | null;
+  };
 
-  let userText = "";
-  if (event.message) {
-    // Prefer full quick_reply payload (since Messenger quick reply titles are capped at 20 chars)
-    userText = (
-      event.message.quick_reply?.payload ||
-      event.message.text ||
-      ""
-    ).trim();
+  const userText = extractUserText(event);
 
-    if (!userText && event.message.attachments?.length) {
-      await sendMessengerReply(
-        senderPsid,
-        pageAccessToken,
-        "I can only read text messages right now. Feel free to type your question about our house models, prices, financing, or site tripping!"
-      );
-      return;
+  if (modeData.mode === "human") {
+    if (!userText) return;
+
+    try {
+      const result = await processChatMessage(env, {
+        channel: "messenger",
+        sessionId: senderPsid,
+        message: userText.slice(0, 1000),
+      });
+
+      if (isResumeBotCommand(userText) && !result.paused && result.reply) {
+        await sendMessengerReply(
+          senderPsid,
+          pageAccessToken,
+          result.reply,
+          result.quickReplies
+        );
+      }
+    } catch (err) {
+      console.error("Messenger paused-mode handling failed:", err);
     }
-  } else if (event.postback) {
-    userText = (event.postback.title || event.postback.payload || "").trim();
+    return;
+  }
+
+  if (event.message && !userText && event.message.attachments?.length) {
+    await sendMessengerReply(
+      senderPsid,
+      pageAccessToken,
+      "I can only read text messages right now. Feel free to type your question about our house models, prices, financing, or site tripping!"
+    );
+    return;
   }
 
   if (!userText) return;
@@ -183,12 +278,14 @@ async function handleMessagingEvent(
       message: userText.slice(0, 1000),
     });
 
-    await sendMessengerReply(
-      senderPsid,
-      pageAccessToken,
-      result.reply,
-      result.quickReplies
-    );
+    if (!result.paused && result.reply) {
+      await sendMessengerReply(
+        senderPsid,
+        pageAccessToken,
+        result.reply,
+        result.quickReplies
+      );
+    }
   } catch (err) {
     if (err instanceof RateLimitError) {
       await sendMessengerReply(senderPsid, pageAccessToken, err.message);

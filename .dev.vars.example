@@ -10,3 +10,5 @@
 # META_VERIFY_TOKEN=pick-any-random-string
 # META_PAGE_ACCESS_TOKEN=paste-your-page-access-token
 # META_APP_SECRET=paste-your-meta-app-secret
+# Optional Telegram/Discord/Slack webhook URL to notify sales agents on human handoff:
+# HANDOFF_WEBHOOK_URL=https://hooks.slack.com/services/...

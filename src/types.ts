@@ -2,6 +2,8 @@ export type ChatRole = "user" | "assistant";
 
 export type ChatChannel = "web" | "messenger";
 
+export type SessionMode = "bot" | "human";
+
 export interface ChatMessage {
   role: ChatRole;
   content: string;
@@ -19,6 +21,8 @@ export interface ChatResponse {
   reply: string;
   quickReplies?: string[];
   timestamp: number;
+  handoff?: boolean;
+  paused?: boolean;
 }
 
 export interface NormalizedDoc {
@@ -63,6 +67,7 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   COMPANY_NAME: string;
   ALLOWED_ORIGINS: string;
+  HANDOFF_PAUSE_MINUTES?: string;
 
   // Secrets from .dev.vars / wrangler secret put
   TURNSTILE_SECRET_KEY?: string;
@@ -71,4 +76,5 @@ export interface Env {
   META_VERIFY_TOKEN?: string;
   META_PAGE_ACCESS_TOKEN?: string;
   META_APP_SECRET?: string;
+  HANDOFF_WEBHOOK_URL?: string;
 }

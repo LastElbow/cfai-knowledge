@@ -1,11 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
-import type { ChatMessage, ChatRole, Env } from "../types";
+import type { ChatMessage, ChatRole, Env, SessionMode } from "../types";
 
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_MESSAGES = 20;
 const HISTORY_FETCH_LIMIT = 12;
 const HISTORY_MAX_STORED = 24;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_HANDOFF_PAUSE_MS = 4 * 60 * 60 * 1000;
 
 interface RateLimitResult {
   allowed: boolean;
@@ -65,6 +66,45 @@ export class ChatSession extends DurableObject<Env> {
       return Response.json({ ok: true });
     }
 
+    if (request.method === "GET" && url.pathname === "/mode") {
+      return Response.json(this.getMode());
+    }
+
+    if (request.method === "POST" && url.pathname === "/pause") {
+      let durationMs = DEFAULT_HANDOFF_PAUSE_MS;
+      try {
+        const body = (await request.json()) as { durationMs?: number };
+        if (
+          typeof body.durationMs === "number" &&
+          Number.isFinite(body.durationMs) &&
+          body.durationMs > 0
+        ) {
+          durationMs = body.durationMs;
+        }
+      } catch {
+        // Empty or invalid body uses default duration
+      }
+
+      const pausedUntil = Date.now() + durationMs;
+      this.setMeta("mode", "human");
+      this.setMeta("paused_until", String(pausedUntil));
+      await this.ctx.storage.setAlarm(
+        Date.now() + Math.max(SESSION_TTL_MS, durationMs)
+      );
+
+      return Response.json({
+        ok: true,
+        mode: "human" as SessionMode,
+        pausedUntil,
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/resume") {
+      this.setMeta("mode", "bot");
+      this.setMeta("paused_until", "0");
+      return Response.json({ ok: true, mode: "bot" as SessionMode });
+    }
+
     if (request.method === "DELETE" && url.pathname === "/clear") {
       this.clearAll();
       return Response.json({ ok: true });
@@ -90,6 +130,24 @@ export class ChatSession extends DurableObject<Env> {
       key,
       value
     );
+  }
+
+  private getMode(): { mode: SessionMode; pausedUntil: number | null } {
+    const mode = this.getMeta("mode");
+    if (mode !== "human") {
+      return { mode: "bot", pausedUntil: null };
+    }
+
+    const rawPausedUntil = this.getMeta("paused_until");
+    const pausedUntil = rawPausedUntil ? Number(rawPausedUntil) : 0;
+
+    if (!pausedUntil || Number.isNaN(pausedUntil) || Date.now() >= pausedUntil) {
+      this.setMeta("mode", "bot");
+      this.setMeta("paused_until", "0");
+      return { mode: "bot", pausedUntil: null };
+    }
+
+    return { mode: "human", pausedUntil };
   }
 
   private checkAndIncrementRateLimit(): RateLimitResult {

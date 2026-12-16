@@ -1,8 +1,9 @@
-import type { ChatMessage, Env } from "../types";
+import type { ChatChannel, ChatMessage, Env } from "../types";
 
 export interface LlmReply {
   reply: string;
   quickReplies: string[];
+  handoff: boolean;
 }
 
 const DEFAULT_QUICK_REPLIES = [
@@ -18,7 +19,27 @@ interface WorkersAiResponse {
   }>;
 }
 
-function buildSystemPrompt(companyName: string, knowledgeText: string): string {
+function buildSystemPrompt(
+  companyName: string,
+  knowledgeText: string,
+  channel: ChatChannel
+): string {
+  const isMessenger = channel === "messenger";
+
+  const availabilityRule = isMessenger
+    ? "9. If asked about live unit availability or details not listed below, briefly let them know availability updates frequently and that one of our licensed sales agents can check and reply to them right here in Messenger. Do not redirect them to email or phone unless they specifically ask for a phone number or email."
+    : "9. If asked about live unit availability or details not listed below, briefly let them know that availability updates frequently and offer to connect them with one of our licensed sales agents (sharing official contact details if listed below).";
+
+  const handoffRules = isMessenger
+    ? [
+        "HUMAN HANDOFF:",
+        "10. This chat is on Facebook Messenger where a real human sales agent can reply directly in this same conversation. If the customer asks to talk to a real person/sales agent, requests a custom quote, or wants to schedule or coordinate a site tripping directly with a human agent, warmly let them know a sales agent will reply to them right here in Messenger shortly, and append [HANDOFF] on its own line at the very end. Do NOT ask if they want contact details and do NOT tell them to email or call unless they explicitly ask for a phone number or email. Do NOT emit [HANDOFF] for normal property questions that can be answered from the reference below.",
+      ]
+    : [
+        "HUMAN HANDOFF:",
+        "10. If the customer explicitly asks to talk to a real person/sales agent, wants a live agent to compute a custom quote, or asks to schedule or coordinate a site tripping directly with a human agent, politely share the official contact details (phone, email, or Messenger link if listed below) so they can reach a licensed sales agent directly, and append [HANDOFF] on its own line at the very end. Do NOT emit [HANDOFF] for normal property questions that can be answered from the reference below.",
+      ];
+
   return [
     `You are a friendly, real human property specialist chatting with a prospective buyer on behalf of ${companyName}.`,
     "Speak naturally using 'we' and 'our', the way a helpful real estate agent chats on Messenger—warm, polite, conversational, and brief.",
@@ -36,10 +57,15 @@ function buildSystemPrompt(companyName: string, knowledgeText: string): string {
     "",
     "ACCURACY & GROUNDING:",
     "8. State ONLY facts, prices, TCP, reservation fees, floor/lot areas, payment terms, promos, amenities, and contact details explicitly present in the reference info below. NEVER invent or guess numbers or unit availability.",
-    "9. If asked about live unit availability or details not listed below, briefly let them know that availability updates frequently and offer to connect them with one of our licensed sales agents (sharing official contact details if listed below).",
+    availabilityRule,
+    "",
+    ...handoffRules,
+    "",
+    "PLAIN TEXT FORMATTING:",
+    "11. Write plain text only. NEVER use Markdown links like [email](mailto:...) or [text](url) or **bold** formatting—write emails, phone numbers, and URLs directly as plain text.",
     "",
     "QUICK REPLIES FORMAT:",
-    "10. On the very last line of every reply, include 2 to 3 very short follow-up buttons (each under 20 characters so they fit cleanly on Messenger) formatted strictly as: [QUICK_REPLIES: Option 1 | Option 2 | Option 3]. Never mention internal sources.",
+    "12. On the very last line of every reply, include 2 to 3 very short follow-up buttons (each under 20 characters so they fit cleanly on Messenger) formatted strictly as: [QUICK_REPLIES: Option 1 | Option 2 | Option 3]. Never mention internal sources.",
     "",
     "STYLE EXAMPLES (follow this length and tone; use ONLY facts from the reference below):",
     `If they say "Hello", reply like: Hi! Welcome to ${companyName}. How can I help you today?`,
@@ -53,11 +79,33 @@ function buildSystemPrompt(companyName: string, knowledgeText: string): string {
   ].join("\n");
 }
 
-function parseReplyAndQuickReplies(rawText: string): LlmReply {
-  const match = rawText.match(/\[QUICK_REPLIES:\s*([^\]]+)\]\s*$/i);
-  const cleanedReply = rawText
-    .replace(/\[QUICK_REPLIES:[\s\S]*$/i, "")
-    .trim();
+function stripMarkdownLinks(text: string): string {
+  return text.replace(
+    /\[([^\]\n]+)\]\(([^)\s]+)\)/g,
+    (_match, rawLabel: string, rawTarget: string) => {
+      const label = rawLabel.trim();
+      const target = rawTarget.trim();
+      const cleanTarget = target.replace(/^(?:mailto:|tel:)/i, "");
+
+      if (cleanTarget.toLowerCase() === label.toLowerCase()) {
+        return label;
+      }
+      if (/^https?:\/\//i.test(target)) {
+        return `${label} (${target})`;
+      }
+      return label;
+    }
+  );
+}
+
+export function parseReplyAndQuickReplies(rawText: string): LlmReply {
+  const handoff = /\[HANDOFF\]/i.test(rawText);
+  const withoutHandoff = rawText.replace(/\[HANDOFF\]/gi, "").trim();
+
+  const match = withoutHandoff.match(/\[QUICK_REPLIES:\s*([^\]]+)\]\s*$/i);
+  const cleanedReply = stripMarkdownLinks(
+    withoutHandoff.replace(/\[QUICK_REPLIES:[\s\S]*$/i, "").trim()
+  );
 
   let quickReplies: string[] = [];
   if (match?.[1]) {
@@ -85,6 +133,7 @@ function parseReplyAndQuickReplies(rawText: string): LlmReply {
       cleanedReply ||
       "Sorry, I couldn't generate a response right now. Please try again in a moment.",
     quickReplies,
+    handoff,
   };
 }
 
@@ -94,12 +143,14 @@ function parseReplyAndQuickReplies(rawText: string): LlmReply {
 export async function generateReply(
   env: Env,
   history: ChatMessage[],
-  knowledgeText: string
+  knowledgeText: string,
+  channel: ChatChannel = "web"
 ): Promise<LlmReply> {
   const model = env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast";
   const systemPrompt = buildSystemPrompt(
     env.COMPANY_NAME || "our real estate team",
-    knowledgeText
+    knowledgeText,
+    channel
   );
 
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
@@ -129,6 +180,7 @@ export async function generateReply(
       reply:
         "Sorry, I couldn't generate a response right now. Please try again in a moment.",
       quickReplies: [...DEFAULT_QUICK_REPLIES],
+      handoff: false,
     };
   }
 

@@ -91,8 +91,11 @@ This document explains how **CFAIbot** works end-to-end on Cloudflare, its resou
 2. **`POST /api/webhook/messenger`** (`handleMessengerWebhook`):
    - Verifies Meta's `X-Hub-Signature-256` header using HMAC-SHA256 (`crypto.subtle`) with `env.META_APP_SECRET`.
    - Returns `200 EVENT_RECEIVED` **immediately** and processes messages inside `ctx.waitUntil(...)` so Meta never times out or retries duplicates.
-   - Ignores `event.message.is_echo` (prevents infinite bot-to-bot loops) and replies politely to non-text attachments (stickers/images).
-   - Sends `sender_action: "typing_on"`, calls the shared `processChatMessage(env, { channel: "messenger", sessionId: senderPsid, message })`, and posts the reply to Meta's Send API (`https://graph.facebook.com/v21.0/me/messages`).
+   - Ignores bot-sent `message_echoes` (`metadata: "CFAI_BOT"` or truthy `app_id`), while treating echoes without bot metadata as a **human agent reply** from Meta Business Suite / Page Inbox — automatically pausing the AI (`mode: "human"`) for `HANDOFF_PAUSE_MINUTES` (default `240` minutes = 4 hours).
+   - Supports **user-requested handoff** (via explicit phrases or `[HANDOFF]` from the LLM) and optional `HANDOFF_WEBHOOK_URL` alerts, staying completely silent (no typing indicator, no Workers AI calls) while paused.
+   - Resumes `"bot"` mode automatically after the sliding `HANDOFF_PAUSE_MINUTES` timeout, when the customer types `"resume bot"` / `"ask ai"` / `"bot"`, or when a human agent sends `#bot` / `#resolved`.
+   - Replies politely to non-text attachments (stickers/images) when in `"bot"` mode.
+   - Sends `sender_action: "typing_on"`, calls the shared `processChatMessage(env, { channel: "messenger", sessionId: senderPsid, message })`, and posts the reply (tagged with `metadata: "CFAI_BOT"`) to Meta's Send API (`https://graph.facebook.com/v21.0/me/messages`).
    - Truncates quick-reply button `title`s to Meta's **20-character limit** while storing the full question in `payload` (and reads `quick_reply.payload` first when tapped).
 
 ### Step-by-Step Meta Setup
@@ -112,9 +115,9 @@ This document explains how **CFAIbot** works end-to-end on Cloudflare, its resou
      - **Callback URL:** `https://<YOUR-WORKER>.workers.dev/api/webhook/messenger` *(must be `https://`, no trailing slash)*
      - **Verify token:** the exact `META_VERIFY_TOKEN` saved in Cloudflare
      - Click **Verify and save**.
-6. **Subscribe the Page to `messages` (Critical Step!):**
-   - Under **2. Generate access tokens**, click **Add Subscriptions** on your Page's row → check **`messages`** (and optionally **`messaging_postbacks`**) → **Save**.
-   - Verify the row now displays **`messages`** instead of *"No fields subscribed."*
+6. **Subscribe the Page to `messages` and `message_echoes` (Critical Step!):**
+   - Under **2. Generate access tokens**, click **Add Subscriptions** on your Page's row → check **`messages`** and **`message_echoes`** (and optionally **`messaging_postbacks`**) → **Save**.
+   - Verify the row now displays **`messages, message_echoes`** instead of *"No fields subscribed."*
 7. **Test in Development Mode (`Unpublished`):**
    - Your new Meta App starts as **`Unpublished`** (Development Mode). Page Admins and App Roles (Developers/Testers) can message the Page right away without App Review.
 
@@ -131,6 +134,8 @@ This document explains how **CFAIbot** works end-to-end on Cloudflare, its resou
 | **Dashboard Meta keys disappear after a GitHub push** | Added as plain-text `Variable` instead of `Secret` (Wrangler overwrites plain-text vars on deploy). | Always add tokens as **`Type: Secret`** in Cloudflare Dashboard. `keep_vars = true` is also set in `wrangler.toml` to prevent wiping dashboard-managed vars. |
 | **Cloudflare Logs show `POST ... 200` + `Messenger Send API error`** | Expired/invalid Page Access Token, wrong Page token, or Meta API restriction. | Inspect the logged Graph API error JSON in Cloudflare Observability Logs; regenerate `META_PAGE_ACCESS_TOKEN` if expired/invalid. |
 | **Bot replies to admin account, but ignores other Facebook users** | Meta App is still **`Unpublished`** (Development Mode). | Add test users under **App roles**, or complete Meta App Review for **`pages_messaging`** and publish the app. |
+| **Bot keeps replying after a human agent messages in Page Inbox** | Page is not subscribed to `message_echoes` in Meta. | In Meta **Messenger API settings → 2. Generate access tokens**, click **Add Subscriptions** on the Page row and make sure **`message_echoes`** is checked alongside **`messages`**. |
+| **Bot goes silent after its own reply** | Bot echoes are missing `metadata: "CFAI_BOT"` or `app_id`. | Ensure `sendMessengerReply()` in `src/routes/messenger.ts` sends `metadata: "CFAI_BOT"` and `handleEchoEvent()` checks `metadata === "CFAI_BOT" \|\| Boolean(msg.app_id)`. |
 | **Bot gives outdated property prices/info** | `KNOWLEDGE_KV` still holds the previous snapshot (especially if Cron is disabled). | Call `POST /api/sync` with `Authorization: Bearer <SYNC_SECRET>` (or delete `knowledge:latest` in KV to trigger auto-sync on next chat, or re-enable `[triggers]` Cron). |
 
 ---
