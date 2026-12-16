@@ -1,6 +1,7 @@
 name = "cfaibot"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
+keep_vars = true
 
 [observability]
 enabled = true
