@@ -471,3 +471,56 @@ test("sends fallback reply on AI failure, releases lock, and clears session on 2
   assert.equal(historyData.messages.length, 0);
   assert.equal(harness.getAlarm(SESSION_KEY), null);
 });
+
+test("suppresses in-flight AI reply if Live Handoff starts mid-generation", async (t) => {
+  const clock = installFakeClock(8_000_000);
+  const meta = installMetaFetchMock();
+  t.after(() => {
+    clock.restore();
+    meta.restore();
+  });
+
+  let resolveAi!: (val: { response: string }) => void;
+  const harness = createEnvHarness({
+    aiHandler: async () =>
+      await new Promise<{ response: string }>((resolve) => {
+        resolveAi = resolve;
+      }),
+  });
+  const stub = harness.env.CHAT_SESSION.get(
+    harness.env.CHAT_SESSION.idFromName(SESSION_KEY)
+  );
+
+  await enqueue(stub, {
+    senderPsid: "psid-1",
+    mid: "lh-mg-1",
+    text: "price?",
+    hasAttachment: false,
+    immediate: false,
+    timestamp: clock.now(),
+  });
+  clock.advance(2800);
+  const flushPromise = harness.triggerAlarm(SESSION_KEY);
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(harness.aiCalls.length, 1);
+
+  // Human agent replies mid-generation, triggering Live Handoff
+  await stub.fetch("https://do/pause", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ durationMs: 4 * 60 * 60 * 1000, mid: "echo-mg-1" }),
+  });
+
+  resolveAi({ response: "Stale bot reply that must not be sent" });
+  await flushPromise;
+
+  assert.equal(meta.replyCalls.length, 0);
+  const historyRes = await stub.fetch("https://do/history");
+  const historyData = (await historyRes.json()) as {
+    messages: Array<{ role: string; content: string }>;
+  };
+  assert.equal(historyData.messages.length, 1);
+  assert.equal(historyData.messages[0].role, "user");
+  assert.equal(historyData.messages[0].content, "price?");
+});

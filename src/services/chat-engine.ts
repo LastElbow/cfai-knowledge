@@ -227,6 +227,20 @@ export async function processChatMessage(
     input.channel
   );
 
+  // If a human agent initiated Live Handoff while Workers AI was generating,
+  // suppress the bot reply so we never interrupt after Live Handoff starts.
+  if (input.channel === "messenger") {
+    const postMode = await store.getMode();
+    if (postMode.mode === "human") {
+      return {
+        sessionId: input.sessionId,
+        reply: "",
+        timestamp: Date.now(),
+        paused: true,
+      };
+    }
+  }
+
   const replyTimestamp = Date.now();
   const triggeredHandoff =
     input.channel === "messenger" &&

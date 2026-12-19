@@ -2,6 +2,7 @@ import {
   getPauseDurationMs,
   isExplicitHandoffRequest,
   isResumeBotCommand,
+  MAX_MESSAGE_LENGTH,
 } from "../services/chat-engine";
 import { BOT_MESSAGE_METADATA } from "../services/messenger-api";
 import type { Env } from "../types";
@@ -138,7 +139,7 @@ async function handleEchoEvent(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         role: "assistant",
-        content: agentText.slice(0, 1000),
+        content: agentText.slice(0, MAX_MESSAGE_LENGTH),
         timestamp: event.timestamp ?? Date.now(),
       }),
     });
