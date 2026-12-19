@@ -1,15 +1,10 @@
 import {
   getPauseDurationMs,
+  isExplicitHandoffRequest,
   isResumeBotCommand,
-  processChatMessage,
-  RateLimitError,
 } from "../services/chat-engine";
-import type { Env, SessionMode } from "../types";
-
-const GRAPH_API_VERSION = "v21.0";
-const MESSENGER_TEXT_LIMIT = 2000;
-const MESSENGER_QUICK_REPLY_TITLE_LIMIT = 20;
-const BOT_MESSAGE_METADATA = "CFAI_BOT";
+import { BOT_MESSAGE_METADATA } from "../services/messenger-api";
+import type { Env } from "../types";
 
 interface MessengerWebhookPayload {
   object?: string;
@@ -81,76 +76,6 @@ async function verifyMetaSignature(
   return timingSafeEqual(receivedHex, expectedHex);
 }
 
-async function callSendApi(
-  pageAccessToken: string,
-  body: Record<string, unknown>
-): Promise<void> {
-  const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/me/messages?access_token=${encodeURIComponent(
-    pageAccessToken
-  )}`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    console.error(`Messenger Send API error (${res.status}):`, errText);
-  }
-}
-
-async function sendTypingIndicator(
-  recipientId: string,
-  pageAccessToken: string,
-  action: "typing_on" | "typing_off" = "typing_on"
-): Promise<void> {
-  await callSendApi(pageAccessToken, {
-    recipient: { id: recipientId },
-    sender_action: action,
-  });
-}
-
-function truncateQuickReplyTitle(label: string): string {
-  const clean = label.trim();
-  if (clean.length <= MESSENGER_QUICK_REPLY_TITLE_LIMIT) {
-    return clean;
-  }
-  return `${clean.slice(0, MESSENGER_QUICK_REPLY_TITLE_LIMIT - 1).trimEnd()}…`;
-}
-
-async function sendMessengerReply(
-  recipientId: string,
-  pageAccessToken: string,
-  text: string,
-  quickReplies?: string[]
-): Promise<void> {
-  const safeText =
-    text.length > MESSENGER_TEXT_LIMIT
-      ? `${text.slice(0, MESSENGER_TEXT_LIMIT - 1)}…`
-      : text;
-
-  const messagePayload: Record<string, unknown> = {
-    text: safeText,
-    metadata: BOT_MESSAGE_METADATA,
-  };
-
-  if (quickReplies && quickReplies.length > 0) {
-    messagePayload.quick_replies = quickReplies.slice(0, 3).map((option) => ({
-      content_type: "text",
-      title: truncateQuickReplyTitle(option),
-      payload: option,
-    }));
-  }
-
-  await callSendApi(pageAccessToken, {
-    recipient: { id: recipientId },
-    messaging_type: "RESPONSE",
-    message: messagePayload,
-  });
-}
-
 function extractUserText(event: MessengerEvent): string {
   if (event.message) {
     // Prefer full quick_reply payload (since Messenger quick reply titles are capped at 20 chars)
@@ -186,17 +111,26 @@ async function handleEchoEvent(
   const stub = env.CHAT_SESSION.get(doId);
   const agentText = (msg.text || "").trim();
   const normalizedCommand = agentText.toLowerCase();
+  const mid = msg.mid?.trim() || undefined;
 
   if (normalizedCommand === "#bot" || normalizedCommand === "#resolved") {
-    await stub.fetch("https://do/resume", { method: "POST" });
+    await stub.fetch("https://do/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mid }),
+    });
     return;
   }
 
-  await stub.fetch("https://do/pause", {
+  const pauseRes = await stub.fetch("https://do/pause", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ durationMs: getPauseDurationMs(env) }),
+    body: JSON.stringify({ durationMs: getPauseDurationMs(env), mid }),
   });
+  const pauseData = (await pauseRes.json()) as { duplicate?: boolean };
+  if (pauseData.duplicate) {
+    return;
+  }
 
   if (agentText) {
     await stub.fetch("https://do/append", {
@@ -211,10 +145,15 @@ async function handleEchoEvent(
   }
 }
 
+function getCustomerPsid(event: MessengerEvent): string | undefined {
+  // On message_echoes, sender.id is the Page ID and recipient.id is the customer PSID
+  const raw = event.message?.is_echo ? event.recipient?.id : event.sender?.id;
+  return raw?.trim() || undefined;
+}
+
 async function handleMessagingEvent(
   event: MessengerEvent,
-  env: Env,
-  pageAccessToken: string
+  env: Env
 ): Promise<void> {
   if (event.message?.is_echo) {
     await handleEchoEvent(event, env);
@@ -224,81 +163,31 @@ async function handleMessagingEvent(
   const senderPsid = event.sender?.id?.trim();
   if (!senderPsid) return;
 
+  const userText = extractUserText(event);
+  const hasAttachment = Boolean(event.message?.attachments?.length);
+  if (!userText && !hasAttachment) return;
+
+  const immediate =
+    Boolean(event.message?.quick_reply) ||
+    Boolean(event.postback) ||
+    (Boolean(userText) &&
+      (isResumeBotCommand(userText) || isExplicitHandoffRequest(userText)));
+
   const doId = env.CHAT_SESSION.idFromName(`messenger:${senderPsid}`);
   const stub = env.CHAT_SESSION.get(doId);
-  const modeRes = await stub.fetch("https://do/mode");
-  const modeData = (await modeRes.json()) as {
-    mode: SessionMode;
-    pausedUntil: number | null;
-  };
 
-  const userText = extractUserText(event);
-
-  if (modeData.mode === "human") {
-    if (!userText) return;
-
-    try {
-      const result = await processChatMessage(env, {
-        channel: "messenger",
-        sessionId: senderPsid,
-        message: userText.slice(0, 1000),
-      });
-
-      if (isResumeBotCommand(userText) && !result.paused && result.reply) {
-        await sendMessengerReply(
-          senderPsid,
-          pageAccessToken,
-          result.reply,
-          result.quickReplies
-        );
-      }
-    } catch (err) {
-      console.error("Messenger paused-mode handling failed:", err);
-    }
-    return;
-  }
-
-  if (event.message && !userText && event.message.attachments?.length) {
-    await sendMessengerReply(
+  await stub.fetch("https://do/messenger/enqueue", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
       senderPsid,
-      pageAccessToken,
-      "I can only read text messages right now. Feel free to type your question about our house models, prices, financing, or site tripping!"
-    );
-    return;
-  }
-
-  if (!userText) return;
-
-  try {
-    await sendTypingIndicator(senderPsid, pageAccessToken, "typing_on");
-
-    const result = await processChatMessage(env, {
-      channel: "messenger",
-      sessionId: senderPsid,
-      message: userText.slice(0, 1000),
-    });
-
-    if (!result.paused && result.reply) {
-      await sendMessengerReply(
-        senderPsid,
-        pageAccessToken,
-        result.reply,
-        result.quickReplies
-      );
-    }
-  } catch (err) {
-    if (err instanceof RateLimitError) {
-      await sendMessengerReply(senderPsid, pageAccessToken, err.message);
-      return;
-    }
-
-    console.error("Messenger chat processing failed:", err);
-    await sendMessengerReply(
-      senderPsid,
-      pageAccessToken,
-      "Sorry, I ran into a quick issue generating a reply. Please try again in a moment."
-    );
-  }
+      mid: event.message?.mid?.trim() || undefined,
+      text: userText,
+      hasAttachment,
+      immediate,
+      timestamp: event.timestamp ?? Date.now(),
+    }),
+  });
 }
 
 /**
@@ -369,11 +258,25 @@ export async function handleMessengerWebhook(
     }
   }
 
-  // Acknowledge immediately (Meta retries if response takes too long)
+  // Acknowledge immediately (Meta retries if response takes too long).
+  // Group events by customer PSID so same-customer events execute sequentially in order.
   if (events.length > 0) {
+    const grouped = new Map<string, MessengerEvent[]>();
+    for (const event of events) {
+      const psid = getCustomerPsid(event);
+      if (!psid) continue;
+      const list = grouped.get(psid) ?? [];
+      list.push(event);
+      grouped.set(psid, list);
+    }
+
     ctx.waitUntil(
       Promise.allSettled(
-        events.map((event) => handleMessagingEvent(event, env, pageAccessToken))
+        Array.from(grouped.values()).map(async (customerEvents) => {
+          for (const event of customerEvents) {
+            await handleMessagingEvent(event, env);
+          }
+        })
       )
     );
   }

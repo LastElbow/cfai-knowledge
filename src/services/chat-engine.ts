@@ -2,6 +2,7 @@ import type {
   ChatInput,
   ChatMessage,
   ChatResponse,
+  ChatRole,
   Env,
   SessionMode,
 } from "../types";
@@ -13,7 +14,68 @@ import {
 } from "./knowledge";
 import { generateReply } from "./llm";
 
+export const MAX_MESSAGE_LENGTH = 1000;
 const DEFAULT_HANDOFF_PAUSE_MINUTES = 240;
+
+export interface SessionStore {
+  getMode(): Promise<{ mode: SessionMode; pausedUntil: number | null }>;
+  resume(): Promise<void>;
+  pause(durationMs: number): Promise<void>;
+  checkAndIncrementRateLimit(): Promise<{
+    allowed: boolean;
+    retryAfterSeconds?: number;
+  }>;
+  appendMessage(role: ChatRole, content: string, timestamp: number): Promise<void>;
+  getHistory(): Promise<ChatMessage[]>;
+}
+
+function createDurableObjectSessionStore(
+  env: Env,
+  channel: ChatInput["channel"],
+  sessionId: string
+): SessionStore {
+  const doId = env.CHAT_SESSION.idFromName(`${channel}:${sessionId}`);
+  const stub = env.CHAT_SESSION.get(doId);
+
+  return {
+    async getMode() {
+      const res = await stub.fetch("https://do/mode");
+      return (await res.json()) as {
+        mode: SessionMode;
+        pausedUntil: number | null;
+      };
+    },
+    async resume() {
+      await stub.fetch("https://do/resume", { method: "POST" });
+    },
+    async pause(durationMs: number) {
+      await stub.fetch("https://do/pause", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ durationMs }),
+      });
+    },
+    async checkAndIncrementRateLimit() {
+      const res = await stub.fetch("https://do/rate-limit", { method: "POST" });
+      return (await res.json()) as {
+        allowed: boolean;
+        retryAfterSeconds?: number;
+      };
+    },
+    async appendMessage(role: ChatRole, content: string, timestamp: number) {
+      await stub.fetch("https://do/append", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role, content, timestamp }),
+      });
+    },
+    async getHistory() {
+      const res = await stub.fetch("https://do/history");
+      const data = (await res.json()) as { messages: ChatMessage[] };
+      return data.messages;
+    },
+  };
+}
 const RESUME_COMMANDS = new Set([
   "bot",
   "resume bot",
@@ -92,21 +154,18 @@ export class RateLimitError extends Error {
  */
 export async function processChatMessage(
   env: Env,
-  input: ChatInput
+  input: ChatInput,
+  sessionStore?: SessionStore
 ): Promise<ChatResponse> {
-  const doId = env.CHAT_SESSION.idFromName(`${input.channel}:${input.sessionId}`);
-  const stub = env.CHAT_SESSION.get(doId);
+  const store =
+    sessionStore ?? createDurableObjectSessionStore(env, input.channel, input.sessionId);
 
   if (input.channel === "messenger") {
-    const modeRes = await stub.fetch("https://do/mode");
-    const modeData = (await modeRes.json()) as {
-      mode: SessionMode;
-      pausedUntil: number | null;
-    };
+    const modeData = await store.getMode();
 
     if (modeData.mode === "human") {
       if (isResumeBotCommand(input.message)) {
-        await stub.fetch("https://do/resume", { method: "POST" });
+        await store.resume();
         return {
           sessionId: input.sessionId,
           reply:
@@ -120,15 +179,7 @@ export async function processChatMessage(
         };
       }
 
-      await stub.fetch("https://do/append", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          role: "user",
-          content: input.message,
-          timestamp: Date.now(),
-        }),
-      });
+      await store.appendMessage("user", input.message, Date.now());
 
       return {
         sessionId: input.sessionId,
@@ -139,29 +190,17 @@ export async function processChatMessage(
     }
   }
 
-  const rateRes = await stub.fetch("https://do/rate-limit", { method: "POST" });
-  const rateData = (await rateRes.json()) as {
-    allowed: boolean;
-    retryAfterSeconds?: number;
-  };
+  const rateData = await store.checkAndIncrementRateLimit();
 
   if (!rateData.allowed) {
     throw new RateLimitError(rateData.retryAfterSeconds ?? 60);
   }
 
   const userTimestamp = Date.now();
-  await stub.fetch("https://do/append", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      role: "user",
-      content: input.message,
-      timestamp: userTimestamp,
-    }),
-  });
+  await store.appendMessage("user", input.message, userTimestamp);
 
-  const [historyRes, initialKb] = await Promise.all([
-    stub.fetch("https://do/history"),
+  const [history, initialKb] = await Promise.all([
+    store.getHistory(),
     getKnowledgeBase(env.KNOWLEDGE_KV),
   ]);
 
@@ -180,10 +219,6 @@ export async function processChatMessage(
     }
   }
 
-  const { messages: history } = (await historyRes.json()) as {
-    messages: ChatMessage[];
-  };
-
   const knowledgeText = formatKnowledgeForPrompt(kb);
   const llmResult = await generateReply(
     env,
@@ -198,25 +233,13 @@ export async function processChatMessage(
     (llmResult.handoff || isExplicitHandoffRequest(input.message));
 
   if (triggeredHandoff) {
-    await stub.fetch("https://do/pause", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ durationMs: getPauseDurationMs(env) }),
-    });
+    await store.pause(getPauseDurationMs(env));
 
     const finalReply = /resume bot/i.test(llmResult.reply)
       ? llmResult.reply
       : `${llmResult.reply}\n\n(Our AI assistant is now paused while you wait for an agent. Type "resume bot" anytime to chat with me again.)`;
 
-    await stub.fetch("https://do/append", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        role: "assistant",
-        content: finalReply,
-        timestamp: replyTimestamp,
-      }),
-    });
+    await store.appendMessage("assistant", finalReply, replyTimestamp);
 
     await notifyHandoffWebhook(env, input.sessionId, input.message, history);
 
@@ -229,15 +252,7 @@ export async function processChatMessage(
     };
   }
 
-  await stub.fetch("https://do/append", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      role: "assistant",
-      content: llmResult.reply,
-      timestamp: replyTimestamp,
-    }),
-  });
+  await store.appendMessage("assistant", llmResult.reply, replyTimestamp);
 
   return {
     sessionId: input.sessionId,
